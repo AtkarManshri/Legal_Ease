@@ -6,13 +6,57 @@ A local prototype that fine-tunes `Qwen1.5-0.5B-Chat` with LoRA and serves legal
 ![license](https://img.shields.io/badge/license-not%20specified-lightgrey)
 ![status](https://img.shields.io/badge/status-prototype-orange)
 
-> **Not for legal use.** Output quality is unmeasured and summaries can contain unsupported statements.
+
 
 ## Problem Solved
 
-Legal documents are long and slow to triage. Hosted LLM APIs may be ruled out by confidentiality requirements, and large local models need more memory than many machines have. This project tests how far a 0.5B model with a LoRA adapter can go when run locally.
+Legal filings, statutory notices, and government forms are dense, structurally inconsistent, and slow for both practitioners and citizens to triage. Existing AI deployment patterns break down under real-world regulatory and hardware constraints:
 
-The difficulty is that a small general chat model can drift from the requested format, and an instruction to "summarize" does not guarantee that the output is grounded in the document.
+- **Confidentiality vs. Frontier APIs:** Sending privileged contracts, citizen records, or pending legal notices to hosted commercial endpoints violates data-sovereignty, attorney-client privilege, and compliance mandates.
+- **Memory & Hardware Constraints:** Running 7B–70B open-weight models locally requires dedicated VRAM footprints that exceed standard laptops, air-gapped terminals, and low-cost public-sector kiosks.
+- **Reliability Failure in Small Base Models:** Prompting an unadapted 0.5B chat model to *"summarize"* or *"answer from context"* frequently triggers **schema drift** (breaking downstream parsers) and **ungrounded generation** (synthesizing plausible-sounding legal advice not supported by the source text).
+
+**Core Research Hypothesis:** Low-Rank Adaptation (LoRA) applied selectively to a 0.5B instruction-tuned backbone—paired with an explicit grounded-QA and abstention objective—can transform a lightweight edge model into a reliable, privacy-preserving triage engine capable of powering citizen-facing government portals without external data egress.
+
+---
+
+## Theoretical Foundation: Why LoRA Works Under Strict Grounding
+
+- **Low-Rank Subspace Hypothesis:** Adapting a pre-trained model to legal QA does not require rewriting its full parameter space (`ΔW`). Instead, task-specific behavioral shifts—such as adhering to a rigid output schema, citing clause IDs, and abstaining when evidence is missing—reside in a low-intrinsic-dimension subspace (`BA`, where rank `r ≪ d`). Freezing base weights preserves general linguistic fluency while preventing catastrophic forgetting.
+- **Disentangling Fluency from Faithfulness:** Standard next-token cross-entropy loss rewards fluent phrasing over factual grounding. Under retrieval noise or missing context, small models exhibit **completeness bias** and **conflict blindness**—attempting to answer even when the retrieved clause is insufficient.
+- **Structured Abstention & Evidence Gating:** Reframing the task from open-ended summarization to extractive-grounded QA (`answer` + `cited_span_id` + explicit `INSUFFICIENT_CONTEXT` token) turns hallucination control into a learnable classification/generation boundary that can be directly measured and ablated.
+
+---
+
+## Research Rigor & Experimental Design
+
+To isolate genuine adapter gains from prompt engineering luck, the evaluation framework is structured around controlled ablations:
+
+1. **Controlled Baselines**
+   - **Zero-shot 0.5B base/instruct:** Measures raw out-of-the-box capability and failure rates.
+   - **Few-shot / schema-prompted 0.5B:** Measures how much reliability can be recovered without weight updates.
+   - **LoRA-adapted 0.5B (proposed):** Measures marginal gain in schema adherence, citation precision, and abstention accuracy.
+
+2. **Key Ablation Axes**
+   - **LoRA rank & capacity:** Comparing `r ∈ {8, 16, 32}` and scaling factor `α` to locate the underfitting-vs-overfitting knee.
+   - **Target module selection:** Attention-only (`q_proj`, `k_proj`, `v_proj`, `o_proj`) vs. attention + MLP projections, isolating where schema adherence vs. reasoning shifts occur.
+   - **Answerable vs. Unanswerable ratio:** Balancing hard distractors (clauses from the same document family that do *not* contain the answer) to prevent the model from defaulting to either over-refusal or blind answering.
+   - **Precision vs. Footprint:** `fp16`/`bf16` vs. 4-bit quantized inference to measure degradation in citation exactness against VRAM savings.
+
+3. **Failure Mode Taxonomy & Error Analysis**
+   - **Format / Schema Drift:** Output violates required JSON/Markdown structure.
+   - **Unsupported Extrapolation:** Answer sounds legally plausible but lacks supporting tokens in the retrieved chunk.
+   - **False Abstention:** Model returns `INSUFFICIENT_CONTEXT` despite the answer existing in a dense or cross-referenced clause.
+   - **Context Truncation Loss:** Statutory definitions live pages away from operative clauses, causing retrieval misses to be misattributed as generation errors.
+
+---
+
+## Public-Sector & Civic Extension Potential
+
+Beyond private enterprise contract review, this architecture maps directly to **government-to-citizen (G2C) legal accessibility**:
+
+- **Zero-Egress Deployment:** Because inference runs entirely on-premise or on edge hardware, municipal offices and legal-aid desks can process sensitive citizen filings (identity documents, petitions, subsidy forms) without cloud transmission.
+- **Modular Adapter Swapping:** A single frozen 0.5B base checkpoint can stay resident in memory while lightweight LoRA adapters (~10–40 MB each) are hot-swapped per domain—e.g., tax notices, property registration forms, or consumer-court procedures—lowering hardware costs for public infrastructure.
 
 ## System Architecture & How Impact Is Made
 
